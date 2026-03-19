@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mapa URBS - Curitiba</title>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+
+    <style>
+        body,
+        html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: Arial, sans-serif;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100vw;
+        }
+
+        .layer-search-container {
+            padding: 8px;
+            border-bottom: 1px solid #ccc;
+            margin-bottom: 5px;
+        }
+
+        .layer-search-container input {
+            width: 100%;
+            padding: 5px;
+            box-sizing: border-box;
+            border: 1px solid #999;
+            border-radius: 3px;
+        }
+
+        .leaflet-control-layers-overlays {
+            max-height: 300px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="map"></div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet-polylinedecorator/dist/leaflet.polylineDecorator.js"></script>
+
+    <script>
+        function buildTableHTML(title, timesArray) {
+            if (!timesArray || timesArray.length === 0) return '';
+
+            let rowsHTML = '';
+            for (let i = 0; i < timesArray.length; i += 3) {
+                const time1 = timesArray[i] ? timesArray[i].substring(0, 5) : '';
+                const time2 = timesArray[i + 1] ? timesArray[i + 1].substring(0, 5) : '';
+                const time3 = timesArray[i + 2] ? timesArray[i + 2].substring(0, 5) : '';
+
+                rowsHTML += `
+            <tr>
+                <td style="border-bottom: 1px solid #eee; padding: 2px; width: 33%;">${time1}</td>
+                <td style="border-bottom: 1px solid #eee; padding: 2px; width: 33%;">${time2}</td>
+                <td style="border-bottom: 1px solid #eee; padding: 2px; width: 33%;">${time3}</td>
+            </tr>
+        `;
+            }
+
+            return `
+        <div style="margin-bottom: 15px;">
+            <div style="background: #f4f4f4; padding: 3px; text-align: center; font-weight: bold; font-size: 12px;">
+                ${title}
+            </div>
+            <table style="width: 100%; text-align: center; border-collapse: collapse; font-size: 12px;">
+                ${rowsHTML}
+            </table>
+        </div>
+    `;
+        }
+        const map = L.map('map').setView([-25.4284, -49.2733], 12);
+
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; OpenStreetMap contributors &copy; CARTO'
+        }).addTo(map);
+
+        const layerControl = L.control.layers(null, {}, {collapsed: false}).addTo(map);
+
+        function getUrbsColor(categoria) {
+            if (!categoria) return '#9E9E9E';
+            const cat = categoria.toLowerCase();
+
+            if (cat.includes('expresso')) return '#D32F2F'; // Red
+            if (cat.includes('ligeirão')) return '#1976D2'; // Blue
+            if (cat.includes('interbairros')) return '#388E3C'; // Green
+            if (cat.includes('linha direta')) return '#757575'; // Silver/Grey
+            if (cat.includes('alimentador')) return '#F57C00'; // Orange
+            if (cat.includes('convencional') || cat.includes('troncal')) return '#FBC02D'; // Yellow
+            if (cat.includes('madrugueiro')) return '#212121'; // Black
+            if (cat.includes('jardineira')) return '#4CAF50'; // Light Green
+            return '#9E9E9E'; // Fallback
+        }
+
+        fetch('urbs_data.geojson')
+            .then(response => response.json())
+            .then(data => {
+                data.features.forEach(feature => {
+                    const props = feature.properties;
+                    const geoms = feature.geometry.geometries;
+
+                    const lineGeom = geoms.find(g => g.type === 'LineString');
+                    const pointGeoms = geoms.filter(g => g.type === 'Point');
+
+                    const routeColor = getUrbsColor(props.categoria_linha);
+                    const routeLayerGroup = L.featureGroup();
+
+                    if (lineGeom) {
+                        const latLngs = lineGeom.coordinates.map(coord => [coord[1], coord[0]]);
+                        const polyline = L.polyline(latLngs, {color: routeColor, weight: 4, opacity: 0.8}).addTo(routeLayerGroup);
+                        L.polylineDecorator(polyline, {
+                            patterns: [
+                                {
+                                    offset: 25,
+                                    repeat: 250,
+                                    symbol: L.Symbol.arrowHead({
+                                        pixelSize: 12,
+                                        polygon: false,
+                                        pathOptions: {
+                                            stroke: true,
+                                            color: routeColor,
+                                            weight: 3,
+                                            opacity: 0.9
+                                        }
+                                    })
+                                }
+                            ]
+                        }).addTo(routeLayerGroup);
+                    }
+
+                    pointGeoms.forEach((pt, index) => {
+                        const stopData = props.pontos_data ? props.pontos_data[index] : {};
+                        const marker = L.circleMarker([pt.coordinates[1], pt.coordinates[0]], {
+                            radius: 6,
+                            fillColor: routeColor,
+                            color: '#fff',
+                            weight: 1.5,
+                            fillOpacity: 0.9
+                        });
+
+                        const horarios = stopData.horarios || {};
+                        let tabelasHTML = '';
+
+                        if (horarios.dia_util) {
+                            tabelasHTML += buildTableHTML('Dia Útil', horarios.dia_util);
+                        }
+                        if (horarios.sabado) {
+                            tabelasHTML += buildTableHTML('Sábado', horarios.sabado);
+                        }
+                        if (horarios.domingo_feriado) {
+                            tabelasHTML += buildTableHTML('Domingo e Feriado', horarios.domingo_feriado);
+                        }
+
+                        if (tabelasHTML === '') {
+                            tabelasHTML = '<div style="text-align: center; color: #888;">Sem horários disponíveis</div>';
+                        }
+                        marker.bindTooltip(stopData.endereco)
+                        marker.bindPopup(`
+                            <strong>${props.cod_linha} - ${props.nome_linha}</strong><br>
+                            Sentido: ${props.sentido}<br>
+                            Endereço: ${stopData.endereco}<br>
+                            Tipo: ${stopData.tipo || 'N/A'}
+                            <br><br>
+                            <br><br>
+                            <strong>Horários:</strong>
+                                <div style="max-height: 250px; overflow-y: auto; border: 1px solid #ccc; padding: 5px; margin-top: 5px;">
+                                    ${tabelasHTML}
+                                </div>
+                        `);
+                        marker.addTo(routeLayerGroup)
+                    });
+
+                    const layerName = `<span style="color:${routeColor}; font-weight:bold;">&#9632;</span> ${props.cod_linha} - ${props.nome_linha} (Sentido: ${props.sentido})`;
+                    layerControl.addOverlay(routeLayerGroup, layerName);
+                });
+
+                setupSearch();
+            })
+            .catch(err => console.error("Error loading GeoJSON:", err));
+
+        function setupSearch() {
+            const controlContainer = document.querySelector('.leaflet-control-layers-list');
+            const searchDiv = document.createElement('div');
+            searchDiv.className = 'layer-search-container';
+            searchDiv.innerHTML = '<input type="text" id="route-search" placeholder="Buscar linha...">';
+
+            controlContainer.insertBefore(searchDiv, controlContainer.firstChild);
+
+            const searchInput = document.getElementById('route-search');
+
+            searchInput.addEventListener('keyup', function (e) {
+                const searchTerm = e.target.value.toLowerCase();
+                const labels = document.querySelectorAll('.leaflet-control-layers-overlays label');
+
+                labels.forEach(label => {
+                    const text = label.textContent.toLowerCase();
+                    if (text.includes(searchTerm)) {
+                        label.style.display = 'block';
+                    } else {
+                        label.style.display = 'none';
+                    }
+                });
+            });
+
+            L.DomEvent.disableClickPropagation(searchDiv);
+            L.DomEvent.disableScrollPropagation(searchDiv);
+        }
+    </script>
+</body>
+
+</html>
